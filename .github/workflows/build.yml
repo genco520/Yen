@@ -58,6 +58,9 @@ jobs:
               }
               kotlinOptions { jvmTarget = "17" }
           }
+          dependencies {
+              implementation("androidx.exifinterface:exifinterface:1.3.7")
+          }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
@@ -102,6 +105,8 @@ jobs:
           import android.os.Bundle
           import android.provider.ContactsContract.Contacts
           import android.provider.ContactsContract.Data
+          import android.text.Editable
+          import android.text.TextWatcher
           import android.view.Gravity
           import android.view.MotionEvent
           import android.view.View
@@ -109,6 +114,7 @@ jobs:
           import android.view.ViewGroup.LayoutParams.MATCH_PARENT
           import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
           import android.view.ViewOutlineProvider
+          import android.widget.EditText
           import android.widget.FrameLayout
           import android.widget.ImageView
           import android.widget.LinearLayout
@@ -130,6 +136,7 @@ jobs:
               )
               private var pickingId = -1L
               private var openRow: View? = null
+              private var query = ""
               private lateinit var list: LinearLayout
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -161,13 +168,63 @@ jobs:
                   window.statusBarColor = 0xFF075E54.toInt()
                   if (!hasPerm()) requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 1)
 
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(0xFFECE5DD.toInt())
+
+                  val searchBar = LinearLayout(this)
+                  searchBar.orientation = LinearLayout.HORIZONTAL
+                  searchBar.gravity = Gravity.CENTER_VERTICAL
+                  searchBar.setBackgroundColor(0xFF075E54.toInt())
+                  searchBar.setPadding(dp(12), dp(10), dp(12), dp(12))
+
+                  val searchBox = LinearLayout(this)
+                  searchBox.orientation = LinearLayout.HORIZONTAL
+                  searchBox.gravity = Gravity.CENTER_VERTICAL
+                  searchBox.background = round(Color.WHITE, 22)
+                  searchBox.setPadding(dp(14), dp(4), dp(10), dp(4))
+
+                  val input = EditText(this)
+                  input.hint = "Isim ara..."
+                  input.setHintTextColor(0xFF667781.toInt())
+                  input.setTextColor(0xFF111B21.toInt())
+                  input.textSize = 18f
+                  input.background = null
+                  input.isSingleLine = true
+                  searchBox.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+
+                  val clearBtn = TextView(this)
+                  clearBtn.text = "\u2715"
+                  clearBtn.textSize = 20f
+                  clearBtn.setTextColor(0xFF667781.toInt())
+                  clearBtn.setPadding(dp(8), dp(4), dp(6), dp(4))
+                  clearBtn.visibility = View.GONE
+                  clearBtn.setOnClickListener { input.setText("") }
+                  searchBox.addView(clearBtn)
+
+                  input.addTextChangedListener(object : TextWatcher {
+                      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                          query = (s?.toString() ?: "").trim().lowercase()
+                          clearBtn.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
+                          render()
+                      }
+                      override fun afterTextChanged(s: Editable?) {}
+                  })
+
+                  searchBar.addView(searchBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                  root.addView(searchBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
                   list = LinearLayout(this)
                   list.orientation = LinearLayout.VERTICAL
                   list.setPadding(dp(12), dp(12), dp(12), dp(12))
+
                   val sv = ScrollView(this)
                   sv.setBackgroundColor(0xFFECE5DD.toInt())
                   sv.addView(list)
-                  setContentView(sv)
+                  root.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+                  setContentView(root)
                   render()
               }
 
@@ -196,7 +253,10 @@ jobs:
                   )?.use { c ->
                       while (c.moveToNext()) {
                           val id = c.getLong(0)
-                          out.add(P(id, c.getString(1) ?: "", c.getString(2), wa[id] ?: -1L))
+                          val n = c.getString(1) ?: ""
+                          if (query.isEmpty() || n.lowercase().contains(query)) {
+                              out.add(P(id, n, c.getString(2), wa[id] ?: -1L))
+                          }
                       }
                   }
                   val fav = favs()
@@ -211,7 +271,7 @@ jobs:
                   val items = load()
                   if (items.isEmpty()) {
                       val t = TextView(this)
-                      t.text = "Rehberde kisi bulunamadi"
+                      t.text = if (query.isEmpty()) "Rehberde kisi bulunamadi" else "Eslenen kisi bulunamadi"
                       t.textSize = 20f
                       t.setPadding(dp(8), dp(24), dp(8), dp(8))
                       list.addView(t)
@@ -472,25 +532,14 @@ jobs:
           }
           EOF
       - name: Derle
-        run: gradle assembleDebug --no-daemon
-      - name: APK'yi Releases'e koy
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ github.run_number }}" \
-            app/build/outputs/apk/debug/app-debug.apk \
-            --title "Ailemi Ara v${{ github.run_number }}" --notes "APK"
-                - name: Upload APK      - name: Derle     run: ./gradlew assembleDebug --no-daemon
-      - name: APK'yi Releases'e koy
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v${{ github.run_number }}" \
-            app/build/outputs/apk/debug/app-debug.apk \
-            --title "Ailemi Ara v${{ github.run_number }}" --notes "APK"
-      - name: Upload APK
+          if [ -x ./gradlew ]; then
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+      - name: APK Yukle
         uses: actions/upload-artifact@v4
         with:
-          name: aile-apk
+          name: ailemi-ara-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
