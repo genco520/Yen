@@ -36,7 +36,10 @@ jobs:
               id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           EOF
-          echo "org.gradle.jvmargs=-Xmx2g" > gradle.properties
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=true
+          EOF
           cat > app/build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application")
