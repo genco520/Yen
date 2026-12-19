@@ -21,13 +21,16 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          set -e
           mkdir -p app/src/main/java/com/yunus/aile
+
           HAS_GS=0
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             HAS_GS=1
           fi
-          cat > settings.gradle.kts <<'EOF'
+
+          cat <<'EOF' > settings.gradle.kts
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
           }
@@ -37,81 +40,62 @@ jobs:
           rootProject.name = "Aile"
           include(":app")
           EOF
-          if [ "$HAS_GS" -eq 1 ]; then
-            cat > build.gradle.kts <<'EOF'
-            plugins {
-                id("com.android.application") version "8.5.2" apply false
-                id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-                id("com.google.gms.google-services") version "4.4.2" apply false
-            }
-            EOF
-            cat > app/build.gradle.kts <<'EOF'
-            plugins {
-                id("com.android.application")
-                id("org.jetbrains.kotlin.android")
-                id("com.google.gms.google-services")
-            }
-            android {
-                namespace = "com.yunus.aile"
-                compileSdk = 34
-                defaultConfig {
-                    applicationId = "com.yunus.aile"
-                    minSdk = 26
-                    targetSdk = 34
-                    versionCode = 1
-                    versionName = "2.0"
-                }
-                compileOptions {
-                    sourceCompatibility = JavaVersion.VERSION_17
-                    targetCompatibility = JavaVersion.VERSION_17
-                }
-                kotlinOptions { jvmTarget = "17" }
-            }
-            dependencies {
-                implementation("androidx.exifinterface:exifinterface:1.3.7")
-                implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
-                implementation("com.google.firebase:firebase-messaging-ktx")
-                implementation("com.google.firebase:firebase-firestore-ktx")
-            }
-            EOF
-          else
-            cat > build.gradle.kts <<'EOF'
-            plugins {
-                id("com.android.application") version "8.5.2" apply false
-                id("org.jetbrains.kotlin.android") version "1.9.24" apply false
-            }
-            EOF
-            cat > app/build.gradle.kts <<'EOF'
-            plugins {
-                id("com.android.application")
-                id("org.jetbrains.kotlin.android")
-            }
-            android {
-                namespace = "com.yunus.aile"
-                compileSdk = 34
-                defaultConfig {
-                    applicationId = "com.yunus.aile"
-                    minSdk = 26
-                    targetSdk = 34
-                    versionCode = 1
-                    versionName = "2.0"
-                }
-                compileOptions {
-                    sourceCompatibility = JavaVersion.VERSION_17
-                    targetCompatibility = JavaVersion.VERSION_17
-                }
-                kotlinOptions { jvmTarget = "17" }
-            }
-            dependencies {
-                implementation("androidx.exifinterface:exifinterface:1.3.7")
-            }
-            EOF
-          fi
-          cat > gradle.properties <<'EOF'
+
+          cat <<'EOF' > gradle.properties
           org.gradle.jvmargs=-Xmx2g
           android.useAndroidX=true
           EOF
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
+
+          python3 - <<'PY'
+          import os
+          has_gs = os.environ.get("HAS_GS") == "1"
+
+          root_plugins = [
+              'id("com.android.application") version "8.5.2" apply false',
+              'id("org.jetbrains.kotlin.android") version "1.9.24" apply false',
+          ]
+          app_plugins = [
+              'id("com.android.application")',
+              'id("org.jetbrains.kotlin.android")',
+          ]
+          deps = [
+              'implementation("androidx.exifinterface:exifinterface:1.3.7")',
+          ]
+
+          if has_gs:
+              root_plugins.append('id("com.google.gms.google-services") version "4.4.2" apply false')
+              app_plugins.append('id("com.google.gms.google-services")')
+              deps.append('implementation(platform("com.google.firebase:firebase-bom:33.7.0"))')
+              deps.append('implementation("com.google.firebase:firebase-messaging-ktx")')
+              deps.append('implementation("com.google.firebase:firebase-firestore-ktx")')
+
+          with open("build.gradle.kts", "w", encoding="utf-8") as f:
+              f.write("plugins {\n" + "\n".join("    " + p for p in root_plugins) + "\n}\n")
+
+          with open("app/build.gradle.kts", "w", encoding="utf-8") as f:
+              f.write(
+                  "plugins {\n" + "\n".join("    " + p for p in app_plugins) + "\n}\n"
+                  "android {\n"
+                  '    namespace = "com.yunus.aile"\n'
+                  "    compileSdk = 34\n"
+                  "    defaultConfig {\n"
+                  '        applicationId = "com.yunus.aile"\n'
+                  "        minSdk = 26\n"
+                  "        targetSdk = 34\n"
+                  "        versionCode = 1\n"
+                  '        versionName = "2.0"\n'
+                  "    }\n"
+                  "    compileOptions {\n"
+                  "        sourceCompatibility = JavaVersion.VERSION_17\n"
+                  "        targetCompatibility = JavaVersion.VERSION_17\n"
+                  "    }\n"
+                  '    kotlinOptions { jvmTarget = "17" }\n'
+                  "}\n"
+                  "dependencies {\n" + "\n".join("    " + d for d in deps) + "\n}\n"
+              )
+          PY
+
+          cat <<'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -143,7 +127,8 @@ jobs:
               </application>
           </manifest>
           EOF
-          cat > app/src/main/java/com/yunus/aile/CallActivity.kt <<'EOF'
+
+          cat <<'EOF' > app/src/main/java/com/yunus/aile/CallActivity.kt
           package com.yunus.aile
 
           import android.app.Activity
@@ -229,7 +214,8 @@ jobs:
               }
           }
           EOF
-          cat > app/src/main/java/com/yunus/aile/MainActivity.kt <<'EOF'
+
+          cat <<'EOF' > app/src/main/java/com/yunus/aile/MainActivity.kt
           package com.yunus.aile
 
           import android.Manifest
