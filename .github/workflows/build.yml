@@ -1,0 +1,482 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Proje dosyalarini olustur
+        run: |
+          mkdir -p app/src/main/java/com/yunus/aile
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "Aile"
+          include(":app")
+          EOF
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+          echo "org.gradle.jvmargs=-Xmx2g" > gradle.properties
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.yunus.aile"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.yunus.aile"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <queries>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.whatsapp.w4b" />
+              </queries>
+              <application
+                  android:label="Ailemi Ara"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/yunus/aile/MainActivity.kt <<'EOF'
+          package com.yunus.aile
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Color
+          import android.graphics.Matrix
+          import android.graphics.Outline
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.media.ExifInterface
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.ContactsContract.Contacts
+          import android.provider.ContactsContract.Data
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewConfiguration
+          import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+          import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+          import android.view.ViewOutlineProvider
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+          import java.io.File
+          import java.io.FileOutputStream
+          import kotlin.math.abs
+
+          class MainActivity : Activity() {
+
+              private class P(val id: Long, val name: String, val photo: String?, val wa: Long)
+
+              private val voice = "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
+              private val colors = intArrayOf(
+                  0xFFC2185B.toInt(), 0xFF1565C0.toInt(), 0xFF7B1FA2.toInt(),
+                  0xFFEF6C00.toInt(), 0xFF00897B.toInt(), 0xFF546E7A.toInt()
+              )
+              private var pickingId = -1L
+              private var openRow: View? = null
+              private lateinit var list: LinearLayout
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+              private fun hasPerm() = checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
+                      PackageManager.PERMISSION_GRANTED
+
+              private fun round(c: Int, r: Int) = GradientDrawable().apply {
+                  setColor(c); cornerRadius = dp(r).toFloat()
+              }
+
+              private fun oval(c: Int) = GradientDrawable().apply {
+                  shape = GradientDrawable.OVAL; setColor(c)
+              }
+
+              private fun photoFile(id: Long) = File(filesDir, "photo_" + id + ".jpg")
+
+              private fun favs(): Set<String> =
+                  getSharedPreferences("aile", MODE_PRIVATE).getStringSet("fav", emptySet()) ?: emptySet()
+
+              private fun toggleFav(id: Long) {
+                  val s = HashSet<String>(favs())
+                  val k = id.toString()
+                  if (!s.remove(k)) s.add(k)
+                  getSharedPreferences("aile", MODE_PRIVATE).edit().putStringSet("fav", s).apply()
+              }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  window.statusBarColor = 0xFF075E54.toInt()
+                  if (!hasPerm()) requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 1)
+
+                  list = LinearLayout(this)
+                  list.orientation = LinearLayout.VERTICAL
+                  list.setPadding(dp(12), dp(12), dp(12), dp(12))
+                  val sv = ScrollView(this)
+                  sv.setBackgroundColor(0xFFECE5DD.toInt())
+                  sv.addView(list)
+                  setContentView(sv)
+                  render()
+              }
+
+              override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+                  render()
+              }
+
+              private fun load(): List<P> {
+                  if (!hasPerm()) return emptyList()
+                  val wa = HashMap<Long, Long>()
+                  contentResolver.query(
+                      Data.CONTENT_URI,
+                      arrayOf(Data._ID, Data.CONTACT_ID),
+                      Data.MIMETYPE + "=?", arrayOf(voice), null
+                  )?.use { c ->
+                      while (c.moveToNext()) {
+                          val cid = c.getLong(1)
+                          if (!wa.containsKey(cid)) wa[cid] = c.getLong(0)
+                      }
+                  }
+                  val out = ArrayList<P>()
+                  contentResolver.query(
+                      Contacts.CONTENT_URI,
+                      arrayOf(Contacts._ID, Contacts.DISPLAY_NAME, Contacts.PHOTO_URI),
+                      Contacts.HAS_PHONE_NUMBER + "=1", null, null
+                  )?.use { c ->
+                      while (c.moveToNext()) {
+                          val id = c.getLong(0)
+                          out.add(P(id, c.getString(1) ?: "", c.getString(2), wa[id] ?: -1L))
+                      }
+                  }
+                  val fav = favs()
+                  return out.sortedWith(
+                      compareBy<P>({ if (fav.contains(it.id.toString())) 0 else 1 }, { it.name.lowercase() })
+                  )
+              }
+
+              private fun render() {
+                  list.removeAllViews()
+                  openRow = null
+                  val items = load()
+                  if (items.isEmpty()) {
+                      val t = TextView(this)
+                      t.text = "Rehberde kisi bulunamadi"
+                      t.textSize = 20f
+                      t.setPadding(dp(8), dp(24), dp(8), dp(8))
+                      list.addView(t)
+                      return
+                  }
+                  val fav = favs()
+                  items.forEachIndexed { i, p -> list.addView(row(p, i, fav.contains(p.id.toString()))) }
+              }
+
+              private fun snap(v: View, x: Float) {
+                  v.animate().translationX(x).setDuration(200).start()
+              }
+
+              private fun row(p: P, idx: Int, isFav: Boolean): View {
+                  val openW = dp(160)
+                  val hasWa = p.wa >= 0
+
+                  val wrap = FrameLayout(this)
+                  wrap.background = round(0xFF25D366.toInt(), 18)
+                  val rr = dp(18).toFloat()
+                  wrap.outlineProvider = object : ViewOutlineProvider() {
+                      override fun getOutline(v: View, o: Outline) {
+                          o.setRoundRect(0, 0, v.width, v.height, rr)
+                      }
+                  }
+                  wrap.clipToOutline = true
+                  wrap.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+                      .apply { bottomMargin = dp(10) }
+
+                  val hint = ImageView(this)
+                  hint.setImageResource(android.R.drawable.ic_menu_call)
+                  hint.setColorFilter(Color.WHITE)
+                  hint.layoutParams = FrameLayout.LayoutParams(
+                      dp(44), dp(44), Gravity.CENTER_VERTICAL or Gravity.START
+                  ).apply { marginStart = dp(22) }
+                  wrap.addView(hint)
+
+                  val act = LinearLayout(this)
+                  act.orientation = LinearLayout.HORIZONTAL
+                  wrap.addView(act, FrameLayout.LayoutParams(openW, MATCH_PARENT, Gravity.END))
+
+                  val cam = FrameLayout(this)
+                  cam.setBackgroundColor(0xFF128C7E.toInt())
+                  val camIcon = ImageView(this)
+                  camIcon.setImageResource(android.R.drawable.ic_menu_camera)
+                  camIcon.setColorFilter(Color.WHITE)
+                  cam.addView(camIcon, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+                  cam.setOnClickListener {
+                      pickingId = p.id
+                      pickPhoto()
+                  }
+                  act.addView(cam, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+
+                  val starCell = FrameLayout(this)
+                  starCell.setBackgroundColor(0xFFF9A825.toInt())
+                  val st = TextView(this)
+                  st.text = if (isFav) "\u2605" else "\u2606"
+                  st.textSize = 44f
+                  st.setTextColor(Color.WHITE)
+                  st.gravity = Gravity.CENTER
+                  starCell.addView(st, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                  starCell.setOnClickListener {
+                      toggleFav(p.id)
+                      render()
+                  }
+                  act.addView(starCell, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+
+                  val front = LinearLayout(this)
+                  front.orientation = LinearLayout.HORIZONTAL
+                  front.gravity = Gravity.CENTER_VERTICAL
+                  front.setPadding(dp(10), dp(10), dp(10), dp(10))
+                  front.background = round(Color.WHITE, 18)
+                  wrap.addView(front, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+                  val box = FrameLayout(this)
+                  box.layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
+                  box.background = round(colors[idx % colors.size], 14)
+                  val rad = dp(14).toFloat()
+                  box.outlineProvider = object : ViewOutlineProvider() {
+                      override fun getOutline(v: View, o: Outline) {
+                          o.setRoundRect(0, 0, v.width, v.height, rad)
+                      }
+                  }
+                  box.clipToOutline = true
+                  if (!hasWa) box.alpha = 0.6f
+
+                  val ini = TextView(this)
+                  ini.text = p.name.trim().take(1).uppercase()
+                  ini.textSize = 38f
+                  ini.setTextColor(Color.WHITE)
+                  ini.gravity = Gravity.CENTER
+                  box.addView(ini, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+                  val img = ImageView(this)
+                  img.scaleType = ImageView.ScaleType.CENTER_CROP
+                  box.addView(img, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+                  var has = false
+                  val f = photoFile(p.id)
+                  if (f.exists()) {
+                      val bm = BitmapFactory.decodeFile(f.path)
+                      if (bm != null) {
+                          img.setImageBitmap(bm)
+                          has = true
+                      }
+                  } else if (p.photo != null) {
+                      try {
+                          img.setImageURI(Uri.parse(p.photo))
+                          has = img.drawable != null
+                      } catch (e: Exception) {
+                      }
+                  }
+                  if (has) ini.visibility = View.GONE
+                  front.addView(box)
+
+                  val name = TextView(this)
+                  name.text = p.name
+                  name.textSize = 23f
+                  name.setTypeface(null, Typeface.BOLD)
+                  name.setTextColor(if (hasWa) 0xFF111B21.toInt() else 0xFF667781.toInt())
+                  name.maxLines = 2
+                  front.addView(
+                      name,
+                      LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                          .apply { marginStart = dp(12); marginEnd = dp(8) }
+                  )
+
+                  val cb = ImageView(this)
+                  cb.background = oval(if (hasWa) 0xFF25D366.toInt() else 0xFFB0BEC5.toInt())
+                  cb.setPadding(dp(14), dp(14), dp(14), dp(14))
+                  cb.setImageResource(android.R.drawable.ic_menu_call)
+                  cb.setColorFilter(Color.WHITE)
+                  front.addView(cb, LinearLayout.LayoutParams(dp(58), dp(58)))
+
+                  val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+                  front.setOnTouchListener(object : View.OnTouchListener {
+                      var x0 = 0f
+                      var y0 = 0f
+                      var mode = 0
+                      var base = 0f
+                      override fun onTouch(v: View, e: MotionEvent): Boolean {
+                          when (e.actionMasked) {
+                              MotionEvent.ACTION_DOWN -> {
+                                  x0 = e.rawX
+                                  y0 = e.rawY
+                                  mode = 0
+                                  base = v.translationX
+                                  v.animate().cancel()
+                              }
+                              MotionEvent.ACTION_MOVE -> {
+                                  val dx = e.rawX - x0
+                                  val dy = e.rawY - y0
+                                  if (mode == 0 && (abs(dx) > slop || abs(dy) > slop)) {
+                                      mode = if (abs(dx) > abs(dy)) 1 else 2
+                                      if (mode == 1) v.parent.requestDisallowInterceptTouchEvent(true)
+                                  }
+                                  if (mode == 1) {
+                                      v.translationX = maxOf(-openW.toFloat(), minOf(wrap.width.toFloat(), base + dx))
+                                  }
+                              }
+                              MotionEvent.ACTION_UP -> {
+                                  val tx = v.translationX
+                                  if (mode == 1) {
+                                      if (tx > wrap.width * 0.5f) {
+                                          snap(v, 0f)
+                                          call(p)
+                                      } else if (tx < -openW / 2f) {
+                                          val o = openRow
+                                          if (o != null && o !== v) snap(o, 0f)
+                                          openRow = v
+                                          snap(v, -openW.toFloat())
+                                      } else {
+                                          snap(v, 0f)
+                                      }
+                                  } else if (mode == 0) {
+                                      if (base < 0f) snap(v, 0f) else call(p)
+                                  } else {
+                                      snap(v, base)
+                                  }
+                              }
+                              MotionEvent.ACTION_CANCEL -> {
+                                  snap(v, if (v.translationX < -openW / 2f) -openW.toFloat() else 0f)
+                              }
+                          }
+                          return true
+                      }
+                  })
+                  return wrap
+              }
+
+              private fun call(p: P) {
+                  if (p.wa < 0) {
+                      Toast.makeText(this, "Bu kisinin WhatsApp'i yok", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val uri = Uri.withAppendedPath(Data.CONTENT_URI, p.wa.toString())
+                  var err = ""
+                  for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                      try {
+                          val i = Intent(Intent.ACTION_VIEW)
+                          i.setDataAndType(uri, voice)
+                          i.setPackage(pkg)
+                          startActivity(i)
+                          return
+                      } catch (e: Exception) {
+                          err = err + pkg + ": " + e.javaClass.simpleName + " " + (e.message ?: "") + "\n"
+                      }
+                  }
+                  Toast.makeText(this, "WhatsApp acilamadi\n" + err.take(300), Toast.LENGTH_LONG).show()
+              }
+
+              private fun pickPhoto() {
+                  val i = Intent(Intent.ACTION_GET_CONTENT)
+                  i.type = "image/*"
+                  i.addCategory(Intent.CATEGORY_OPENABLE)
+                  startActivityForResult(i, 2)
+              }
+
+              override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+                  super.onActivityResult(req, res, data)
+                  val uri = data?.data
+                  if (req == 2 && res == RESULT_OK && uri != null && pickingId >= 0) {
+                      savePhoto(uri, pickingId)
+                      render()
+                  }
+              }
+
+              private fun savePhoto(uri: Uri, id: Long) {
+                  try {
+                      val bounds = BitmapFactory.Options()
+                      bounds.inJustDecodeBounds = true
+                      contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                      var sample = 1
+                      while (bounds.outWidth / sample > 800 || bounds.outHeight / sample > 800) sample *= 2
+                      val opts = BitmapFactory.Options()
+                      opts.inSampleSize = sample
+                      var bmp: Bitmap = contentResolver.openInputStream(uri)?.use {
+                          BitmapFactory.decodeStream(it, null, opts)
+                      } ?: return
+                      val rot = contentResolver.openInputStream(uri)?.use {
+                          when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                              6 -> 90f
+                              3 -> 180f
+                              8 -> 270f
+                              else -> 0f
+                          }
+                      } ?: 0f
+                      if (rot != 0f) {
+                          val m = Matrix()
+                          m.postRotate(rot)
+                          bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                      }
+                      FileOutputStream(photoFile(id)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                  } catch (e: Exception) {
+                      Toast.makeText(this, "Resim eklenemedi", Toast.LENGTH_LONG).show()
+                  }
+              }
+          }
+          EOF
+      - name: Derle
+        run: gradle assembleDebug --no-daemon
+      - name: APK'yi Releases'e koy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}" \
+            app/build/outputs/apk/debug/app-debug.apk \
+            --title "Ailemi Ara v${{ github.run_number }}" --notes "APK"
